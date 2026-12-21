@@ -10,5 +10,5 @@ data class ConnectionScan(
 //    @Relation(parentColumn = "scanId", entityColumn = "uid")
 //    val scanEntity: ScanConfigISP,
     @Relation(parentColumn = "cidrId", entityColumn = "uid")
-    val cidrEntity: CidrEntity,
+    val cidrEntity: CidrEntity?,
 )

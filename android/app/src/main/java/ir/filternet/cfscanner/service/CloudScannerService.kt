@@ -12,6 +12,7 @@ import ir.filternet.cfscanner.R
 import ir.filternet.cfscanner.model.*
 import ir.filternet.cfscanner.offline.TinyStorage
 import ir.filternet.cfscanner.repository.ConnectionRepository
+import ir.filternet.cfscanner.repository.FoundIpStore
 import ir.filternet.cfscanner.repository.ISPRepository
 import ir.filternet.cfscanner.repository.ScanRepository
 import ir.filternet.cfscanner.scanner.CFScanner
@@ -296,6 +297,15 @@ class CloudScannerService : Service(),
 
     override fun onConnectionUpdate(scan: Scan, connection: Connection) {
         Timber.d("CloudScannerService onConnectionUpdate: $connection")
+        if (connection.delay > 0) {
+            try {
+                runBlocking(Dispatchers.IO) {
+                    FoundIpStore.append(this@CloudScannerService, connection.ip)
+                }
+            } catch (error: Exception) {
+                Timber.e(error, "Failed to save found IP")
+            }
+        }
         _connectionFlow.onNext(connection)
         _progressFlow.onNext(scan)
         setServiceStatus(ServiceStatus.Scanning(scan))

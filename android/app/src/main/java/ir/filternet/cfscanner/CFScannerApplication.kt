@@ -43,24 +43,35 @@ class CFScannerApplication : Application() {
             Timber.plant(Timber.DebugTree())
         }
 
-        // firebase init
-        FirebaseApp.initializeApp(this)
-        FirebaseMessaging.getInstance().token.addOnCompleteListener(OnCompleteListener { task ->
-            if (!task.isSuccessful) {
-                Timber.d("Fetching FCM registration token failed")
-            }else{
-                val token = task.result
-                Timber.d("Fetched FCM token: $token")
+        // Firebase is optional when no google-services.json is supplied.
+        val firebaseApp = FirebaseApp.initializeApp(this)
+        if (firebaseApp != null) {
+            FirebaseMessaging.getInstance().token.addOnCompleteListener(OnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    Timber.d("Fetching FCM registration token failed")
+                } else {
+                    Timber.d("Fetched FCM token: ${task.result}")
+                }
+            })
+        } else {
+            Timber.w("Firebase is not configured; continuing without FCM")
+        }
+
+
+        // Yandex Metrica is optional when no valid API key is supplied.
+        val yandexId = BuildConfig.YandexID.trim().trim('"')
+        if (yandexId.isNotBlank() && !yandexId.equals("EnterYourIdHere", ignoreCase = true)) {
+            try {
+                val config = YandexMetricaConfig.newConfigBuilder(yandexId)
+                    .withSessionTimeout(10)
+                    .build()
+                YandexMetrica.activate(this, config)
+                YandexMetrica.enableActivityAutoTracking(this)
+            } catch (error: Exception) {
+                Timber.w(error, "Yandex Metrica initialization skipped")
             }
-
-        })
-
-
-        // yandex init
-        val config = YandexMetricaConfig.newConfigBuilder(BuildConfig.YandexID)
-            .withSessionTimeout(10)
-            .build()
-        YandexMetrica.activate(this, config)
-        YandexMetrica.enableActivityAutoTracking(this)
+        } else {
+            Timber.w("Yandex Metrica API key is not configured; continuing without analytics")
+        }
     }
 }
