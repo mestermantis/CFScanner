@@ -53,4 +53,4 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-# Rebuild after the Android download-store compatibility adjustment.
+# Build the latest Android source revision.
