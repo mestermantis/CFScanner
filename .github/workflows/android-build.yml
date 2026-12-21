@@ -35,7 +35,18 @@ jobs:
 
       - name: Run unit tests and assemble release APKs
         working-directory: android
-        run: ./gradlew --no-daemon clean testReleaseUnitTest assembleRelease
+        run: ./gradlew --no-daemon clean testReleaseUnitTest assembleRelease -x :app:uploadReleaseMapping
+
+      - name: Verify universal APK exists
+        shell: bash
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release-all.apk"
+          if [ ! -s "$APK" ]; then
+            echo "Universal APK not found: $APK"
+            find android/app/build/outputs/apk -type f -name '*.apk' -print || true
+            exit 1
+          fi
+          ls -lh "$APK"
 
       - name: Upload universal APK
         uses: actions/upload-artifact@v4
@@ -52,5 +63,3 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
           retention-days: 14
-
-# Build the latest Android source revision.
