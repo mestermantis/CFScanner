@@ -1,0 +1,56 @@
+name: Android Universal APK
+
+on:
+  push:
+    branches:
+      - main
+      - fix/android-crash-autosave-universal-apk
+    paths:
+      - "android/**"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test universal APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: android/**/*.gradle*
+
+      - name: Grant execute permission
+        working-directory: android
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests and assemble release APKs
+        working-directory: android
+        run: ./gradlew --no-daemon clean testReleaseUnitTest assembleRelease
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CFScanner-Universal-APK
+          path: android/app/build/outputs/apk/release/*-all.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload ABI-specific APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: CFScanner-ABI-APKs
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+# Build the latest Android source revision.

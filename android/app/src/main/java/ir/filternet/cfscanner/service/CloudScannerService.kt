@@ -12,6 +12,7 @@ import ir.filternet.cfscanner.R
 import ir.filternet.cfscanner.model.*
 import ir.filternet.cfscanner.offline.TinyStorage
 import ir.filternet.cfscanner.repository.ConnectionRepository
+import ir.filternet.cfscanner.repository.FoundIpStore
 import ir.filternet.cfscanner.repository.ISPRepository
 import ir.filternet.cfscanner.repository.ScanRepository
 import ir.filternet.cfscanner.scanner.CFScanner
@@ -39,6 +40,9 @@ class CloudScannerService : Service(),
     lateinit var connectionRepository: ConnectionRepository
 
     @Inject
+    lateinit var foundIpStore: FoundIpStore
+
+    @Inject
     lateinit var scanRepository: ScanRepository
 
 
@@ -64,11 +68,6 @@ class CloudScannerService : Service(),
     private var serviceStatus: ServiceStatus = ServiceStatus.WaitingForNetwork(scan)
 
 
-    /* connection flow */
-    private val _connectionFlow = BehaviorSubject.create<Connection>()
-    private var connectionFlow: Disposable? = null
-
-
     /* scan flow */
     private val _progressFlow = BehaviorSubject.create<Scan>()
     private var progressFlow: Disposable? = null
@@ -85,18 +84,6 @@ class CloudScannerService : Service(),
         cfScanner.setListener(this)
 
         networkManager.startMonitor()
-
-        connectionFlow = _connectionFlow
-            .observeOn(Schedulers.io())
-            .subscribeOn(Schedulers.io())
-            .buffer(5, TimeUnit.SECONDS)
-            .subscribe({
-                runBlocking {
-                    saveConnections(it)
-                }
-            }, {
-                Timber.d("On Connection Flow:" + it.message)
-            })
 
         progressFlow = _progressFlow
             .observeOn(Schedulers.io())
@@ -162,7 +149,6 @@ class CloudScannerService : Service(),
 
     override fun onDestroy() {
         Timber.d("CloudScannerService: onDestroy")
-        connectionFlow?.dispose()
         progressFlow?.dispose()
         networkManager.removeListener()
         notifManager.clearNotification(NOTIFICATION_ID)
@@ -247,25 +233,6 @@ class CloudScannerService : Service(),
         }
     }
 
-    /**
-     * save success connection besides of last connection for each scan
-     * @param connections List<Connection>
-     */
-    private suspend fun saveConnections(connections: List<Connection>) {
-        if (connections.isEmpty()) return
-        Timber.d("CloudScannerService: add connections to db: ${connections.size}")
-        val healthyConnections = connections.filter { it.delay > 0 }
-        val lastConnection = connections.lastOrNull()
-
-        if (healthyConnections.isNotEmpty()) {
-            connectionRepository.insertAll(healthyConnections)
-        }
-
-        lastConnection?.let {
-            tinyStorage.addLastConnection(it)
-        }
-    }
-
     private suspend fun saveProgress(scan: Scan?) {
         if (scan == null) return
         Timber.d("CloudScannerService: save state to db: ${scan.progress}")
@@ -296,13 +263,28 @@ class CloudScannerService : Service(),
 
     override fun onConnectionUpdate(scan: Scan, connection: Connection) {
         Timber.d("CloudScannerService onConnectionUpdate: $connection")
-        _connectionFlow.onNext(connection)
         _progressFlow.onNext(scan)
+        runBlocking(Dispatchers.IO) {
+            try {
+                tinyStorage.addLastConnection(connection)
+                if (connection.delay > 0) {
+                    try {
+                        foundIpStore.append(connection.ip)
+                    } catch (e: Exception) {
+                        Timber.e(e, "Failed to export found IP ${connection.ip}")
+                    }
+                    connectionRepository.insertIfMissing(connection)
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to persist scan result for ${connection.ip}")
+            }
+        }
         setServiceStatus(ServiceStatus.Scanning(scan))
     }
 
     override fun onScanFinished(scan: Scan) {
         Timber.d("CloudScannerService onScanFinished: $scan")
+        launch(Dispatchers.IO) { saveProgress(scan) }
         setServiceStatus(ServiceStatus.Idle(isp))
 
         with(notifManager) {
@@ -316,6 +298,7 @@ class CloudScannerService : Service(),
     override fun onScanPaused(scan: Scan, reason: String, byUser: Boolean) {
         Timber.d("CloudScannerService onScanPaused: $scan   Reason:$reason   byUser: $byUser")
         this.scan = scan
+        launch(Dispatchers.IO) { saveProgress(scan) }
 
         if (networkManager.getNetworkState() == NetworkManager.NetworkState.DISCONNECTED) {
             setServiceStatus(ServiceStatus.WaitingForNetwork(scan))

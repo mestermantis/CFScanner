@@ -8,6 +8,9 @@ import ir.filternet.cfscanner.db.ref.ConnectionScan
 @Dao
 interface ConnectionDao {
 
+    @Query("SELECT * FROM connections WHERE scanId = :scanId AND ip = :ip LIMIT 1")
+    suspend fun findByScanAndIp(scanId: Int, ip: String): ConnectionEntity?
+
 //    @Transaction
 //    @Query("SELECT * FROM connections WHERE uid = :id LIMIT 1")
 //    suspend fun getConnectionsByScanID(id:Int): ConnectionScan?
