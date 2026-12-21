@@ -264,11 +264,15 @@ class CloudScannerService : Service(),
     override fun onConnectionUpdate(scan: Scan, connection: Connection) {
         Timber.d("CloudScannerService onConnectionUpdate: $connection")
         _progressFlow.onNext(scan)
-        launch(Dispatchers.IO) {
+        runBlocking(Dispatchers.IO) {
             try {
                 tinyStorage.addLastConnection(connection)
                 if (connection.delay > 0) {
-                    foundIpStore.append(connection.ip)
+                    try {
+                        foundIpStore.append(connection.ip)
+                    } catch (e: Exception) {
+                        Timber.e(e, "Failed to export found IP ${connection.ip}")
+                    }
                     connectionRepository.insertIfMissing(connection)
                 }
             } catch (e: Exception) {
