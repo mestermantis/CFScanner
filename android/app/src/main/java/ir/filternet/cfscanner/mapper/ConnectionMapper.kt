@@ -9,7 +9,7 @@ fun ConnectionScan.mapToConnection() =
     Connection(
         connectionEntity.ip,
         null,
-        cidrEntity.mapToCidr(),
+        cidrEntity?.mapToCidr(),
         connectionEntity.speed,
         connectionEntity.delay,
         connectionEntity.create,
