@@ -40,22 +40,24 @@ object FoundIpStore {
         val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
         val selectionArgs = arrayOf(FILE_NAME, relativePath)
 
-        val existingUri: Uri? = resolver.query(
+        val cursor = resolver.query(
             collection,
             projection,
             selection,
             selectionArgs,
             null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
+        ) ?: throw IOException("MediaStore query failed for $relativePath$FILE_NAME")
+
+        val existingUri: Uri? = cursor.use {
+            if (it.moveToFirst()) {
                 android.content.ContentUris.withAppendedId(
                     collection,
-                    cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                    it.getLong(it.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
                 )
             } else {
                 null
             }
-        } ?: throw IOException("MediaStore query failed for $relativePath$FILE_NAME")
+        }
 
         var fileUri = existingUri
         var isNewFile = false
@@ -72,27 +74,28 @@ object FoundIpStore {
             isNewFile = true
         }
 
+        val targetUri = fileUri ?: throw IOException("MediaStore returned no file URI")
         try {
-            val lines = resolver.openInputStream(fileUri)?.bufferedReader()?.use { reader ->
+            val lines = resolver.openInputStream(targetUri)?.bufferedReader()?.use { reader ->
                 reader.readLines().filter { it.isNotBlank() }.toCollection(LinkedHashSet())
             } ?: LinkedHashSet()
 
             if (lines.add(ip)) {
-                resolver.openOutputStream(fileUri, "wt")?.bufferedWriter()?.use { writer ->
+                resolver.openOutputStream(targetUri, "wt")?.bufferedWriter()?.use { writer ->
                     lines.forEach { line ->
                         writer.append(line).append('\n')
                     }
-                } ?: throw IOException("MediaStore could not open output stream for $fileUri")
+                } ?: throw IOException("MediaStore could not open output stream for $targetUri")
             }
 
             val publishValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
-            resolver.update(fileUri, publishValues, null, null)
+            resolver.update(targetUri, publishValues, null, null)
         } catch (error: Exception) {
             if (isNewFile) {
                 try {
-                    resolver.delete(fileUri, null, null)
+                    resolver.delete(targetUri, null, null)
                 } catch (_: Exception) {
                 }
             }
