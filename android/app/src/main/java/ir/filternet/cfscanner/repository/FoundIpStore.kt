@@ -76,9 +76,13 @@ object FoundIpStore {
 
         val targetUri = fileUri ?: throw IOException("MediaStore returned no file URI")
         try {
-            val lines = resolver.openInputStream(targetUri)?.bufferedReader()?.use { reader ->
-                reader.readLines().filter { it.isNotBlank() }.toCollection(LinkedHashSet())
-            } ?: LinkedHashSet()
+            val lines = if (isNewFile) {
+                LinkedHashSet<String>()
+            } else {
+                resolver.openInputStream(targetUri)?.bufferedReader()?.use { reader ->
+                    reader.readLines().filter { it.isNotBlank() }.toCollection(LinkedHashSet())
+                } ?: throw IOException("MediaStore could not read existing file: $targetUri")
+            }
 
             if (lines.add(ip)) {
                 resolver.openOutputStream(targetUri, "wt")?.bufferedWriter()?.use { writer ->
@@ -91,7 +95,9 @@ object FoundIpStore {
             val publishValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
-            resolver.update(targetUri, publishValues, null, null)
+            if (resolver.update(targetUri, publishValues, null, null) <= 0) {
+                throw IOException("MediaStore could not publish file: $targetUri")
+            }
         } catch (error: Exception) {
             if (isNewFile) {
                 try {
