@@ -43,17 +43,22 @@ class CFScannerApplication : Application() {
             Timber.plant(Timber.DebugTree())
         }
 
-        // firebase init
-        FirebaseApp.initializeApp(this)
-        FirebaseMessaging.getInstance().token.addOnCompleteListener(OnCompleteListener { task ->
-            if (!task.isSuccessful) {
-                Timber.d("Fetching FCM registration token failed")
-            }else{
-                val token = task.result
-                Timber.d("Fetched FCM token: $token")
-            }
-
-        })
+        // Firebase is optional for builds without google-services.json.
+        // Do not let a missing Firebase configuration crash application startup.
+        val firebaseApp = FirebaseApp.initializeApp(this)
+        if (firebaseApp != null) {
+            FirebaseMessaging.getInstance(firebaseApp).token
+                .addOnCompleteListener(OnCompleteListener { task ->
+                    if (!task.isSuccessful) {
+                        Timber.d("Fetching FCM registration token failed")
+                    } else {
+                        val token = task.result
+                        Timber.d("Fetched FCM token: $token")
+                    }
+                })
+        } else {
+            Timber.w("Firebase is not configured; continuing without FCM")
+        }
 
 
         // yandex init
