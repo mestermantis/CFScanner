@@ -47,7 +47,7 @@ class CFScannerApplication : Application() {
         // Do not let a missing Firebase configuration crash application startup.
         val firebaseApp = FirebaseApp.initializeApp(this)
         if (firebaseApp != null) {
-            FirebaseMessaging.getInstance(firebaseApp).token
+            FirebaseMessaging.getInstance().token
                 .addOnCompleteListener(OnCompleteListener { task ->
                     if (!task.isSuccessful) {
                         Timber.d("Fetching FCM registration token failed")
