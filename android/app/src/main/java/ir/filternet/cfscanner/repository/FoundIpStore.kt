@@ -2,10 +2,13 @@ package ir.filternet.cfscanner.repository
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import timber.log.Timber
 import java.io.File
+import java.io.IOException
 
 object FoundIpStore {
     private const val FILE_NAME = "found_ips.txt"
@@ -13,12 +16,19 @@ object FoundIpStore {
 
     @Synchronized
     fun append(context: Context, ip: String) {
-        if (ip.isBlank()) return
+        val cleanIp = ip.trim()
+        if (cleanIp.isEmpty()) return
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appendToPublicDownloads(context, ip)
-        } else {
-            appendToAppDownloads(context, ip)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appendToPublicDownloads(context, cleanIp)
+            } else {
+                appendToAppDownloads(context, cleanIp)
+            }
+            Timber.i("FoundIpStore: saved $cleanIp")
+        } catch (error: Exception) {
+            Timber.e(error, "FoundIpStore: could not save $cleanIp")
+            throw error
         }
     }
 
@@ -28,42 +38,88 @@ object FoundIpStore {
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val projection = arrayOf(MediaStore.MediaColumns._ID)
         val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-        val args = arrayOf(FILE_NAME, relativePath)
+        val selectionArgs = arrayOf(FILE_NAME, relativePath)
 
-        var fileUri = resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+        val existingUri: Uri? = resolver.query(
+            collection,
+            projection,
+            selection,
+            selectionArgs,
+            null
+        )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
+                android.content.ContentUris.withAppendedId(
+                    collection,
+                    cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                )
             } else {
                 null
             }
-        }
+        } ?: throw IOException("MediaStore query failed for $relativePath$FILE_NAME")
+
+        var fileUri = existingUri
+        var isNewFile = false
 
         if (fileUri == null) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, FILE_NAME)
                 put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            fileUri = resolver.insert(collection, values) ?: return
+            fileUri = resolver.insert(collection, values)
+                ?: throw IOException("MediaStore could not create $relativePath$FILE_NAME")
+            isNewFile = true
         }
 
-        val existing = resolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readLines().toHashSet() }
-            ?: hashSetOf()
-        if (existing.add(ip)) {
-            resolver.openOutputStream(fileUri, "wa")?.bufferedWriter()?.use {
-                it.append(ip).append('\n')
+        try {
+            val lines = resolver.openInputStream(fileUri)?.bufferedReader()?.use { reader ->
+                reader.readLines().filter { it.isNotBlank() }.toCollection(LinkedHashSet())
+            } ?: LinkedHashSet()
+
+            if (lines.add(ip)) {
+                resolver.openOutputStream(fileUri, "wt")?.bufferedWriter()?.use { writer ->
+                    lines.forEach { line ->
+                        writer.append(line).append('\n')
+                    }
+                } ?: throw IOException("MediaStore could not open output stream for $fileUri")
             }
+
+            val publishValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(fileUri, publishValues, null, null)
+        } catch (error: Exception) {
+            if (isNewFile) {
+                try {
+                    resolver.delete(fileUri, null, null)
+                } catch (_: Exception) {
+                }
+            }
+            throw error
         }
     }
 
     private fun appendToAppDownloads(context: Context, ip: String) {
-        val directory = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), DIRECTORY_NAME)
-        if (!directory.exists() && !directory.mkdirs()) return
+        val baseDirectory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: throw IOException("App-specific Downloads directory is unavailable")
+        val directory = File(baseDirectory, DIRECTORY_NAME)
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("Could not create directory: $directory")
+        }
 
         val file = File(directory, FILE_NAME)
-        val existing = if (file.exists()) file.readLines().toHashSet() else hashSetOf()
-        if (existing.add(ip)) {
-            file.appendText("$ip\n")
+        val lines = if (file.exists()) {
+            file.readLines().filter { it.isNotBlank() }.toCollection(LinkedHashSet())
+        } else {
+            LinkedHashSet()
+        }
+
+        if (lines.add(ip)) {
+            file.writeText(lines.joinToString(separator = "\n", postfix = "\n"))
+        }
+        if (!file.exists() || !file.canRead()) {
+            throw IOException("Saved file cannot be read: $file")
         }
     }
 }
